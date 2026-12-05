@@ -15,41 +15,29 @@ jobs:
 
       - name: Lint HTML
         id: lint
-        # Даём сборке и smoke-тесту выполниться даже при ошибке HTMLHint.
-        continue-on-error: true
         run: npx --yes htmlhint@1.1.4 index.html
 
-      - name: Build image
-        id: build
-        run: docker build -t site:ci .
-
-      - name: Smoke test container
-        # Если сборка провалилась, GitHub Actions пропустит этот шаг.
+      - name: Build image and smoke test
+        # Запускаем сборку и тест, если всё прошло успешно или упал линтер.
+        if: ${{ success() || (failure() && steps.lint.outcome == 'failure') }}
+        shell: bash
         run: |
+          cleanup() {
+            docker rm -f site || true
+            docker image rm site:ci || true
+          }
+
+          # Выполняем уборку при выходе из Bash, в том числе после ошибки.
+          trap cleanup EXIT
+
           set -x
+          docker build -t site:ci .
           docker run -d --name site -p 8080:80 site:ci
           sleep 3
           curl -fsS http://localhost:8080 > page.html
           grep "SandwichMeister" page.html
           grep "</html>" page.html
           echo "OK"
-
-      - name: Clean up test container and image
-        # Убираем ресурсы после успешной сборки, даже если smoke-тест упал.
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        run: |
-          if docker container inspect site > /dev/null 2>&1; then
-            docker container rm -f site
-          fi
-          docker image rm site:ci
-
-      - name: Fail CI if HTML lint failed
-        # outcome хранит исходный результат HTMLHint.
-        # Если CI ещё зелёный, ошибка линтера делает его красным.
-        if: ${{ steps.lint.outcome == 'failure' }}
-        run: |
-          echo "HTMLHint found errors in index.html"
-          exit 1
 
   release:
     needs: ci
